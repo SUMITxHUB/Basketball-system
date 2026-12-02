@@ -204,4 +204,4 @@ with st.sidebar.expander("❓ FAQ"):
 
 # Footer
 st.markdown("---")
-st.caption(" NBA Player Tracker — Powered by RF-DETR, SAM2, SmolVLM2, ResNet, SigLIP & K-means. © 2025")
+st.caption(" NBA Player Tracker — Powered by RF-DETR & ByteTrack. © 2025")
