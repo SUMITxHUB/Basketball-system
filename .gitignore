@@ -1,1 +1,10 @@
 basketball.txt
+.venv/
+.env
+__pycache__/
+outputs/
+models/
+*.pth
+*.mp4
+*.jpg
+.claude/

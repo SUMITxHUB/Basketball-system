@@ -1,5 +1,13 @@
-import streamlit as st
+import tempfile
 import time
+from pathlib import Path
+
+import streamlit as st
+
+from core import load_detector, track_video
+
+CHECKPOINT = Path("models/checkpoint_best_ema.pth")
+OUTPUT_DIR = Path("outputs")
 
 # Set page config
 st.set_page_config(
@@ -24,6 +32,32 @@ st.markdown("""
 }
 </style>
 """, unsafe_allow_html=True)
+
+@st.cache_resource(show_spinner="Loading the detection model...")
+def get_detector(checkpoint: str | None, optimize: bool):
+    """Loaded once and reused for every video (loading takes several seconds)."""
+    return load_detector(checkpoint, optimize)
+
+
+def analyze(video_bytes: bytes, suffix: str, conf: float, every: int, optimize: bool) -> dict:
+    checkpoint = str(CHECKPOINT) if CHECKPOINT.exists() else None
+    detector = get_detector(checkpoint, optimize)
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as f:
+        f.write(video_bytes)
+        src = Path(f.name)
+    dst = OUTPUT_DIR / f"tracked_{int(time.time())}.mp4"
+    bar = st.progress(0.0, text="Tracking players...")
+    try:
+        t = time.perf_counter()
+        stats = track_video(src, dst, detector, conf=conf, max_seconds=30, every=every,
+                            progress=lambda p: bar.progress(min(p, 1.0), text=f"Tracking players... {p:.0%}"))
+        stats["total_s"] = round(time.perf_counter() - t, 1)
+    finally:
+        src.unlink(missing_ok=True)
+        bar.empty()
+    stats["mode"], stats["output"] = detector[2], str(dst)
+    return stats
+
 
 # Create tabs with better styling
 tab1, tab2 = st.tabs(["🎥 Upload & Analysis", "ℹ️ About"])
@@ -54,12 +88,46 @@ with tab1:
                 
                 # Analysis section
                 st.subheader("🔍 Video Analysis")
-                
+                if not CHECKPOINT.exists():
+                    st.warning(f"Trained model not found at `{CHECKPOINT}`. "
+                               "Using generic person detection instead (it also boxes referees and fans).")
+
+                with st.expander("⚙️ Settings"):
+                    conf = st.slider("Detection confidence", 0.2, 0.9, 0.5, 0.05,
+                                     help="Higher = fewer false boxes, but may miss players")
+                    every = st.select_slider(
+                        "Run the detector on every Nth frame", options=[1, 2, 3, 4], value=2,
+                        help="1 = most accurate. Higher = faster; boxes are held between detections")
+                    optimize = False  # compiled predictor was slower on CPU in testing
+
                 # Center the analyze button
                 col_btn1, col_btn2, col_btn3 = st.columns([1, 2, 1])
                 with col_btn2:
-                    if st.button("🚀 Analyze Video", type="primary", use_container_width=True):
-                        st.info("You clicked on analyze button")
+                    clicked = st.button("🚀 Analyze Video", type="primary", use_container_width=True)
+
+                if clicked:
+                    try:
+                        st.session_state["result"] = analyze(
+                            uploaded_file.getvalue(), Path(uploaded_file.name).suffix or ".mp4",
+                            conf, every, optimize)
+                        st.session_state["result_for"] = uploaded_file.file_id
+                    except ValueError as e:  # unreadable video, or no players found
+                        st.error(str(e))
+
+                result = st.session_state.get("result")
+                if result and st.session_state.get("result_for") == uploaded_file.file_id:
+                    st.success(f"✅ Done in {result['total_s']}s — {result['mode']}")
+                    m1, m2, m3, m4 = st.columns(4)
+                    m1.metric("Players tracked", result["track_ids"])
+                    m2.metric("Made shots", "—" if result["made_shots"] is None else result["made_shots"])
+                    m3.metric("Clip length", f"{result['clip_seconds']}s")
+                    m4.metric("Frames", result["frames"])
+                    video = Path(result["output"]).read_bytes()
+                    st.video(video)
+                    st.download_button("⬇️ Download tracked video", video,
+                                       file_name="tracked.mp4", mime="video/mp4")
+                    with st.expander("Details"):
+                        st.json(result)
             else:
                 st.info("📤 Please upload a video file to get started.")
 
@@ -108,12 +176,12 @@ st.sidebar.divider()
 
 st.sidebar.subheader("🤖 Model Information")
 st.sidebar.write("""
-- **Detection**: RF-DETR
-- **Segmentation & Tracking**: SAM2
-- **OCR**: SmolVLM2
-- **Classification**: ResNet
-- **Embeddings**: SigLIP
-- **Clustering**: K-means
+**Running now**
+- **Detection**: RF-DETR-Small, fine-tuned (test mAP@50 0.79)
+- **Tracking**: ByteTrack
+
+**Planned**
+- SAM2 segmentation, SmolVLM2 / ResNet jersey numbers, SigLIP + K-means teams
 """)
 
 st.sidebar.divider()
