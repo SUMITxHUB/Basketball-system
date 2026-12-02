@@ -2,6 +2,10 @@
 
 A computer vision pipeline that detects and tracks basketball players in match footage, with a Streamlit web interface. A fine-tuned **RF-DETR-Small** detector finds players, referees, the ball and the rim; **ByteTrack** keeps the same ID on each player across frames.
 
+![Players tracked with stable IDs, referee and rim detected](docs/demo.gif)
+
+*Each player keeps the same ID and color across frames; referees are labeled REF, the rim is boxed in red.*
+
 ---
 
 ## Features
